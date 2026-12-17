@@ -1,7 +1,7 @@
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from app.models import GeneratedReport, QARecord, User, Workflow
+from app.models import GeneratedReport, QARecord, User, Workflow, utc_now
 
 
 class UserRepository:
@@ -69,9 +69,19 @@ class QARepository:
 
 class WorkflowRepository:
     @staticmethod
-    def create(session: Session, user_id: int) -> Workflow:
+    def create(
+        session: Session,
+        user_id: int,
+        requester_username: str | None = None,
+        requester_role: str | None = None,
+    ) -> Workflow:
+        user = session.get(User, user_id)
+        if user is None:
+            raise ValueError(f"User not found: {user_id}")
         workflow = Workflow(
             user_id=user_id,
+            requester_username=requester_username or user.username,
+            requester_role=requester_role or user.role,
             status="pending_approval",
             context_json={"type": "attendance_report"},
         )
@@ -83,6 +93,24 @@ class WorkflowRepository:
     @staticmethod
     def get_by_id(session: Session, workflow_id: int) -> Workflow | None:
         return session.get(Workflow, workflow_id)
+
+    @staticmethod
+    def list_latest(session: Session, limit: int = 100) -> list[Workflow]:
+        return (
+            session.query(Workflow)
+            .order_by(Workflow.created_at.desc(), Workflow.id.desc())
+            .limit(limit)
+            .all()
+        )
+
+    @staticmethod
+    def begin_approval(session: Session, workflow: Workflow) -> Workflow:
+        workflow.status = "approved"
+        workflow.approved_at = utc_now()
+        workflow.error = None
+        session.commit()
+        session.refresh(workflow)
+        return workflow
 
     @staticmethod
     def complete(
@@ -99,6 +127,9 @@ class WorkflowRepository:
             qa_context_json=qa_context,
         )
         workflow.status = "completed"
+        workflow.report_text = report_text
+        workflow.completed_at = utc_now()
+        workflow.error = None
         workflow.report_result_json = {
             "report_text": report_text,
             "attendance_summary": attendance_summary,
@@ -113,6 +144,17 @@ class WorkflowRepository:
     @staticmethod
     def reject(session: Session, workflow: Workflow) -> Workflow:
         workflow.status = "rejected"
+        workflow.report_text = None
+        workflow.error = None
+        session.commit()
+        session.refresh(workflow)
+        return workflow
+
+    @staticmethod
+    def fail(session: Session, workflow: Workflow, error: str) -> Workflow:
+        workflow.status = "failed"
+        workflow.report_text = None
+        workflow.error = error
         session.commit()
         session.refresh(workflow)
         return workflow

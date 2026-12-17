@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 import jwt
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
@@ -33,6 +33,7 @@ from app.schemas import (
     SourceChunk,
     TokenResponse,
     WorkflowCreateResponse,
+    WorkflowListResponse,
     WorkflowResponse,
 )
 from app.services import AttendanceService, RAGProvider, ReportGenerator
@@ -320,7 +321,12 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         db: Annotated[Session, Depends(get_db)],
         current_user: Annotated[User, Depends(admin_required)],
     ) -> WorkflowCreateResponse:
-        workflow = WorkflowRepository.create(db, current_user.id)
+        workflow = WorkflowRepository.create(
+            db,
+            current_user.id,
+            current_user.username,
+            current_user.role,
+        )
         return WorkflowCreateResponse(id=workflow.id, status=workflow.status)
 
     def workflow_response(db: Session, workflow) -> WorkflowResponse:
@@ -335,10 +341,29 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
             )
         return WorkflowResponse(
             id=workflow.id,
+            workflow_id=workflow.workflow_id,
+            requester_username=workflow.requester_username,
+            requester_role=workflow.requester_role,
             status=workflow.status,
             created_at=workflow.created_at,
+            approved_at=workflow.approved_at,
+            completed_at=workflow.completed_at,
+            report_text=workflow.report_text,
+            error=workflow.error,
             updated_at=workflow.updated_at,
             report=report_response,
+        )
+
+    @app.get("/workflows", response_model=WorkflowListResponse)
+    async def list_workflows(
+        db: Annotated[Session, Depends(get_db)],
+        current_user: Annotated[User, Depends(admin_required)],
+        limit: Annotated[int, Query(ge=1, le=100)] = 100,
+    ) -> WorkflowListResponse:
+        del current_user
+        workflows = WorkflowRepository.list_latest(db, limit)
+        return WorkflowListResponse(
+            items=[workflow_response(db, workflow) for workflow in workflows]
         )
 
     @app.get("/workflows/{workflow_id}", response_model=WorkflowResponse)
@@ -371,16 +396,21 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
                 status_code=409,
                 detail="Workflow is not pending approval",
             )
-        attendance_summary = attendance.summarize()
-        qa_records = QARepository.list_latest(db, current_user.id)
-        generated = ReportGenerator.generate(attendance_summary, qa_records)
-        WorkflowRepository.complete(
-            db,
-            workflow,
-            generated["report_text"],
-            generated["attendance_summary"],
-            generated["qa_context"],
-        )
+        WorkflowRepository.begin_approval(db, workflow)
+        try:
+            attendance_summary = attendance.summarize()
+            qa_records = QARepository.list_latest(db, current_user.id)
+            generated = ReportGenerator.generate(attendance_summary, qa_records)
+            WorkflowRepository.complete(
+                db,
+                workflow,
+                generated["report_text"],
+                generated["attendance_summary"],
+                generated["qa_context"],
+            )
+        except Exception as exc:
+            WorkflowRepository.fail(db, workflow, str(exc))
+            raise
         return workflow_response(db, workflow)
 
     @app.post(

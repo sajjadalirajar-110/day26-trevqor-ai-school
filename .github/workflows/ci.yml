@@ -19,5 +19,9 @@ jobs:
         run: python -m ruff check .
       - name: Pytest
         run: python -m pytest -v
+        env:
+          LLM_PROVIDER: offline
       - name: Offline evaluation
         run: python -m app.evaluation
+        env:
+          LLM_PROVIDER: offline

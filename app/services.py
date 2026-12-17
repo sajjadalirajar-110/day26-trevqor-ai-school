@@ -8,14 +8,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.config import Settings
+from app.providers.base import LLMProvider
+from app.providers.factory import create_provider
 
 TOKEN_PATTERN = re.compile(r"[a-z0-9]+")
-FALLBACK_ANSWER = (
-    "I do not have enough grounded evidence in the school policy documents "
-    "to answer that question."
-)
-
-
 @dataclass(frozen=True)
 class RAGResult:
     answer: str
@@ -24,8 +20,14 @@ class RAGResult:
 
 
 class RAGProvider:
-    def __init__(self, settings: Settings, documents_dir: Path | None = None) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        documents_dir: Path | None = None,
+        provider: LLMProvider | None = None,
+    ) -> None:
         self.settings = settings
+        self.provider = provider or create_provider(settings)
         self.documents_dir = documents_dir or (
             Path(__file__).resolve().parent.parent / "documents"
         )
@@ -80,8 +82,9 @@ class RAGProvider:
 
     def ask(self, question: str) -> RAGResult:
         ranked = self.retrieve(question)
+        answer, _usage = self.provider.answer(question, ranked)
         if not ranked or ranked[0]["score"] < self.settings.rag_min_score:
-            return RAGResult(answer=FALLBACK_ANSWER, sources=[], score=0.0)
+            return RAGResult(answer=answer, sources=[], score=0.0)
         sources = [
             {
                 "source": item["source"],
@@ -90,12 +93,10 @@ class RAGProvider:
             }
             for item in ranked
         ]
-        top = ranked[0]
-        answer = f"Based on {top['source']}: {top['text']}"
         return RAGResult(
             answer=answer,
             sources=sources,
-            score=round(top["score"], 4),
+            score=round(ranked[0]["score"], 4),
         )
 
 

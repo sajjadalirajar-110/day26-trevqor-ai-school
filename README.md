@@ -51,6 +51,7 @@ The demo credentials are intentionally local and are not production secrets.
 | POST | `/workflows/report` | admin | Start pending report workflow |
 | POST | `/workflows/{id}/approve` | admin | Generate and persist report |
 | POST | `/workflows/{id}/reject` | admin | Reject pending workflow |
+| GET | `/workflows` | admin | List recent workflows (`limit` 1-100) |
 | GET | `/workflows/{id}` | admin | Read workflow state and report |
 | GET | `/admin/stats` | admin | Counts for users, QA records, workflows |
 
@@ -99,6 +100,10 @@ Run from the project folder:
 The test suite creates isolated temporary SQLite databases and never calls an
 external API.
 
+CI explicitly sets `LLM_PROVIDER=offline`; tests also construct
+`Settings(llm_provider="offline")`, so local host environment variables cannot
+make the suite perform live model calls.
+
 ## Docker
 
 ```powershell
@@ -116,6 +121,28 @@ docker run --rm -p 8000:8000 trevqor-ai-school
 | `MAX_QUESTION_CHARS` | `500` | Maximum question length |
 | `RAG_TOP_K` | `3` | Number of retrieved chunks |
 | `RAG_MIN_SCORE` | `0.12` | Minimum similarity for grounded answer |
+| `LLM_PROVIDER` | `offline` | Provider adapter: `offline` or `openai` |
+| `LLM_API_KEY` | empty | API key; required only when `LLM_PROVIDER=openai` |
+| `LLM_MODEL` | `gpt-4o-mini` | OpenAI-compatible chat model |
+| `LLM_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible API base URL |
+| `LLM_TIMEOUT_SECONDS` | `30` | Live provider request timeout |
+
+The default `offline` provider is deterministic and is used by tests,
+evaluation, and CI. To run a live OpenAI-compatible provider, set
+`LLM_PROVIDER=openai` and provide a real `LLM_API_KEY`. A local compatible
+server can be selected through `LLM_BASE_URL`. Run live requests only after
+checking the selected endpoint and model:
+
+```powershell
+$env:LLM_PROVIDER = "openai"
+$env:LLM_API_KEY = "your-key"
+$env:LLM_MODEL = "gpt-4o-mini"
+$env:LLM_BASE_URL = "https://api.openai.com/v1"
+.venv\Scripts\python -m uvicorn app.main:app --reload
+```
+
+Do not set `LLM_PROVIDER=openai` in CI or tests. The factory raises a clear
+configuration error if OpenAI is explicitly selected without `LLM_API_KEY`.
 
 ## Limitations
 
@@ -123,7 +150,7 @@ docker run --rm -p 8000:8000 trevqor-ai-school
 - Passwords are PBKDF2-HMAC-SHA256 hashes, but demo credentials and the default
   JWT key are development-only.
 - RAG uses deterministic hash embeddings and returns source excerpts; it does
-  not perform generative model inference.
+  not perform generative model inference when `LLM_PROVIDER=offline`.
 - Attendance data is a fixed sample CSV and is not connected to a SIS.
 - Report workflows are local state machines; no distributed queue or approval
   notification system is included.

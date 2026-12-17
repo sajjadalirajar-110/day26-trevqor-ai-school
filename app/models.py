@@ -47,15 +47,31 @@ class Workflow(Base):
     user_id: Mapped[int] = mapped_column(
         Integer, ForeignKey("users.id"), nullable=False
     )
+    requester_username: Mapped[str] = mapped_column(
+        String(80), nullable=False
+    )
+    requester_role: Mapped[str] = mapped_column(String(20), nullable=False)
     status: Mapped[str] = mapped_column(String(30), nullable=False)
     context_json: Mapped[dict] = mapped_column(JSON, nullable=False)
     report_result_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    report_text: Mapped[str | None] = mapped_column(Text, nullable=True)
+    error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, nullable=False
+    )
+    approved_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False
     )
+
+    @property
+    def workflow_id(self) -> int:
+        return self.id
 
 
 class GeneratedReport(Base):
