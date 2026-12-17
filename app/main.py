@@ -10,6 +10,7 @@ import jwt
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.auth import verify_password
@@ -39,6 +40,7 @@ from app.schemas import (
 from app.services import AttendanceService, RAGProvider, ReportGenerator
 
 LOGGER = logging.getLogger("app.request")
+bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def _request_id(request: Request) -> str:
@@ -79,9 +81,9 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
         title="Trevqor AI School Intelligence",
         version="0.1.0",
         lifespan=lifespan,
-        docs_url=None,
-        redoc_url=None,
-        openapi_url=None,
+        docs_url="/docs",
+        redoc_url="/redoc",
+        openapi_url="/openapi.json",
     )
     app.state.settings = settings
     app.state.database = Database(settings.database_url)
@@ -178,15 +180,21 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     def get_current_user(
         request: Request,
         db: Annotated[Session, Depends(get_db)],
+        credentials: Annotated[
+            HTTPAuthorizationCredentials | None, Depends(bearer_scheme)
+        ] = None,
     ):
-        authorization = request.headers.get("Authorization", "")
-        scheme, _, token = authorization.partition(" ")
-        if scheme.lower() != "bearer" or not token:
-            raise HTTPException(
-                status_code=401,
-                detail="Missing or invalid bearer token",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
+        if credentials is not None:
+            token = credentials.credentials
+        else:
+            authorization = request.headers.get("Authorization", "")
+            scheme, _, token = authorization.partition(" ")
+            if scheme.lower() != "bearer" or not token:
+                raise HTTPException(
+                    status_code=401,
+                    detail="Missing or invalid bearer token",
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
         try:
             payload = jwt.decode(
                 token,
