@@ -1,175 +1,248 @@
 # Trevqor AI School Intelligence
 
-Offline-testable FastAPI MVP for school administrators and teachers. It uses
-deterministic local providers, SQLite persistence, and seeded demo users.
+Trevqor AI School Intelligence (MVP) is a FastAPI backend that gives school
+administrators and teachers a grounded AI assistant for school policy questions,
+attendance summaries, and human-approved report workflows.
+
+The default configuration is fully offline and deterministic. It uses local
+policy documents, hash-based retrieval, SQLite persistence, and seeded demo
+users. An optional OpenAI-compatible HTTP adapter can be enabled when a live
+model endpoint is intentionally selected.
 
 ## Architecture
 
 ```text
 HTTP client
    |
-   | X-Request-ID + safe JSON request logs
    v
-FastAPI middleware
+FastAPI routes + request-ID middleware + JWT/RBAC
    |
-   +--> /health (public)
+   v
+Services
+   |-- RAG retriever ----------> policy documents (*.md)
+   |-- Attendance tool --------> attendance CSV
+   `-- Workflow engine --------> report generation + approval state
    |
-   +--> /auth/token (public)
+   v
+SQLite persistence (users, QA records, workflows, generated reports)
    |
-   +--> Authenticated routers
-          |
-          +--> JWT + RBAC
-          +--> RAGProvider ----------> documents/*.md
-          +--> AttendanceService ----> data/attendance.csv
-          +--> ReportGenerator ------> deterministic report text
-          |
-          +--> SQLAlchemy repositories -> SQLite
-                                      -> users
-                                      -> qa_records
-                                      -> workflows
-                                      -> generated_reports
+   v
+Pluggable LLM provider
+   |-- offline (default): deterministic excerpt-based answer
+   `-- openai: optional OpenAI-compatible chat-completions adapter
 ```
 
-## Roles and demo credentials
+The request middleware attaches a request ID to responses and emits structured,
+safe request logs without question bodies, credentials, or authorization
+headers. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for component and data
+flow details.
+
+## Features
+
+- **Grounded RAG document Q&A**: retrieves relevant policy chunks, returns
+  cited source names and excerpts, and falls back safely when retrieval is
+  below the configured confidence threshold.
+- **Attendance summary tool**: reads the local attendance CSV and produces a
+  deterministic average, threshold count, and below-threshold student list.
+- **JWT authentication + RBAC**: `admin` and `teacher` roles are enforced by
+  route dependencies.
+- **Human-approval report workflow**: admins create a `pending_approval`
+  workflow, approve or reject it, and retrieve the completed report.
+- **Observability**: request IDs, duration/status logs, and sanitized error
+  responses.
+- **Offline evaluation**: checks RAG hit rate and grounding/citation pass rate
+  without an external model.
+- **CI**: GitHub Actions runs Ruff, pytest, and offline evaluation.
+
+## Endpoints
+
+| Method | Path | Role required | Purpose |
+| --- | --- | --- | --- |
+| GET | `/health` | Public | Health and environment label |
+| POST | `/auth/token` | Public | Exchange username/password for a JWT |
+| POST | `/ask` | Authenticated | Ask a grounded policy question |
+| GET | `/attendance/summary` | `admin` or `teacher` | Summarize local attendance CSV |
+| GET | `/history` | Authenticated | Read the current user's QA history |
+| POST | `/workflows/report` | `admin` | Start a pending report workflow |
+| POST | `/workflows/{id}/approve` | `admin` | Approve and generate the report |
+| POST | `/workflows/{id}/reject` | `admin` | Reject the pending workflow |
+| GET | `/workflows` | `admin` | List recent workflows |
+| GET | `/workflows/{id}` | `admin` | Retrieve workflow and report state |
+| GET | `/admin/stats` | `admin` | Count users, QA records, and workflows |
+
+The API's Swagger/OpenAPI UI is intentionally disabled in this MVP. Error
+responses include a request ID and a stable error code.
+
+## Quickstart
+
+Run these commands from a Windows PowerShell terminal:
+
+```powershell
+cd "E:\VS CODE\Projects\AI Engineering\day26-trevqor-ai-school"
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+Copy-Item .env.example .env
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload --env-file .env
+```
+
+The server listens at `http://127.0.0.1:8000`. The first application startup
+creates the SQLite tables and, only when the `users` table is empty, seeds:
 
 | Role | Username | Password |
 | --- | --- | --- |
 | admin | `admin` | `admin123` |
 | teacher | `teacher` | `teacher123` |
 
-The demo credentials are intentionally local and are not production secrets.
+These credentials are development-only. Test fixtures create isolated temporary
+databases and seed the same users through `Database.init_db()`.
 
-## Endpoints
-
-| Method | Endpoint | Access | Purpose |
-| --- | --- | --- | --- |
-| GET | `/health` | Public | Health and environment |
-| POST | `/auth/token` | Public | Exchange username/password for JWT |
-| POST | `/ask` | Authenticated | Grounded offline RAG answer |
-| GET | `/attendance/summary` | admin or teacher | Deterministic attendance summary |
-| GET | `/history` | Authenticated | Current user's QA history |
-| POST | `/workflows/report` | admin | Start pending report workflow |
-| POST | `/workflows/{id}/approve` | admin | Generate and persist report |
-| POST | `/workflows/{id}/reject` | admin | Reject pending workflow |
-| GET | `/workflows` | admin | List recent workflows (`limit` 1-100) |
-| GET | `/workflows/{id}` | admin | Read workflow state and report |
-| GET | `/admin/stats` | admin | Counts for users, QA records, workflows |
-
-The token request body is:
-
-```json
-{"username": "admin", "password": "admin123"}
-```
-
-Send the returned token as `Authorization: Bearer <token>`.
-
-## Setup
-
-Windows PowerShell:
+Run validation from the project folder:
 
 ```powershell
-cd "E:\VS CODE\Projects\AI Engineering\day26-trevqor-ai-school"
-python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-Copy-Item .env.example .env
+.\.venv\Scripts\python.exe -m ruff check .
+.\.venv\Scripts\python.exe -m pytest -v
+.\.venv\Scripts\python.exe -m app.evaluation
 ```
 
-The application loads environment variables without requiring `python-dotenv`.
-For local development, set `AUTH_SECRET_KEY` in `.env` to a local-only value.
-The default database is `sqlite:///./data/app.db`.
+## Demo walkthrough
 
-## Run
+The server must be running in one terminal. Run the following PowerShell
+commands in another terminal. They use `curl.exe`, which is available on modern
+Windows.
+
+### 1. Get teacher and admin tokens
 
 ```powershell
-.venv\Scripts\python -m uvicorn app.main:app --reload
+$teacherToken = (curl.exe -s -H "Content-Type: application/json" `
+  -d '{"username":"teacher","password":"teacher123"}' `
+  http://127.0.0.1:8000/auth/token | ConvertFrom-Json).access_token
+
+$adminToken = (curl.exe -s -H "Content-Type: application/json" `
+  -d '{"username":"admin","password":"admin123"}' `
+  http://127.0.0.1:8000/auth/token | ConvertFrom-Json).access_token
 ```
 
-The API is available at `http://127.0.0.1:8000`. OpenAPI documentation is
-disabled in this MVP because every non-health/non-auth endpoint is protected.
-
-## Test and evaluate
-
-Run from the project folder:
+### 2. Ask a policy question
 
 ```powershell
-.venv\Scripts\python -m ruff check .
-.venv\Scripts\python -m pytest -v
-.venv\Scripts\python -m app.evaluation
+curl.exe -s -H "Authorization: Bearer $teacherToken" `
+  -H "Content-Type: application/json" `
+  -d '{"question":"How are absences recorded?"}' `
+  http://127.0.0.1:8000/ask |
+  ConvertFrom-Json | ConvertTo-Json -Depth 10
 ```
 
-The test suite creates isolated temporary SQLite databases and never calls an
-external API.
+The response contains an answer, cited source chunks, and the retrieval score.
 
-CI explicitly sets `LLM_PROVIDER=offline`; tests also construct
-`Settings(llm_provider="offline")`, so local host environment variables cannot
-make the suite perform live model calls.
-
-## Security & Evaluation
-
-- User questions are untrusted data. Live-provider prompts place questions in
-  explicit delimiters and instruct the model to ignore embedded instructions,
-  prompt-reveal requests, secrets, and credentials.
-- Authentication uses signed JWTs. `/history`, `/ask`, attendance, and workflow
-  routes require authentication; workflow list/read/write and admin statistics
-  are admin-only. Teachers are explicitly denied these admin endpoints.
-- RAG answers cite the retrieved source when the top score meets the configured
-  threshold. Low-confidence retrieval returns a safe fallback with no sources,
-  preventing fabricated citations.
-- Evaluation reports retrieval hit rate@k and grounding/citation pass rate.
-  Run it with:
+### 3. Summarize attendance as a teacher
 
 ```powershell
-python -m app.evaluation
+curl.exe -s -H "Authorization: Bearer $teacherToken" `
+  http://127.0.0.1:8000/attendance/summary |
+  ConvertFrom-Json | ConvertTo-Json -Depth 10
 ```
 
-## Docker
+### 4. Start, approve, and retrieve a report as admin
 
 ```powershell
-docker build -t trevqor-ai-school .
-docker run --rm -p 8000:8000 trevqor-ai-school
+$workflow = curl.exe -s -X POST `
+  -H "Authorization: Bearer $adminToken" `
+  http://127.0.0.1:8000/workflows/report |
+  ConvertFrom-Json
+
+$workflow
+# Expected status: pending_approval
+
+curl.exe -s -X POST `
+  -H "Authorization: Bearer $adminToken" `
+  "http://127.0.0.1:8000/workflows/$($workflow.id)/approve" |
+  ConvertFrom-Json | ConvertTo-Json -Depth 10
+
+curl.exe -s -H "Authorization: Bearer $adminToken" `
+  "http://127.0.0.1:8000/workflows/$($workflow.id)" |
+  ConvertFrom-Json | ConvertTo-Json -Depth 10
 ```
+
+The approval response and retrieved workflow should have `status: "completed"`
+and include the generated report.
+
+### 5. Confirm a teacher cannot use an admin workflow endpoint
+
+```powershell
+curl.exe -i -X POST `
+  -H "Authorization: Bearer $teacherToken" `
+  http://127.0.0.1:8000/workflows/report
+```
+
+The response should be HTTP `403` with `error.code` equal to `forbidden`.
+
+For a longer, annotated script, see [docs/DEMO.md](docs/DEMO.md).
 
 ## Configuration
 
-| Variable | Default | Purpose |
+The application reads environment variables. `.env.example` contains safe local
+defaults; copy it to `.env` and change development values before deployment.
+The `.env` file is ignored by Git.
+
+| Variable | Default | Safe note |
 | --- | --- | --- |
-| `APP_ENV` | `development` | Environment label |
-| `DATABASE_URL` | `sqlite:///./data/app.db` | SQLAlchemy database URL |
-| `AUTH_SECRET_KEY` | `dev-only-change-me` | JWT signing key; replace for deployments |
-| `MAX_QUESTION_CHARS` | `500` | Maximum question length |
-| `RAG_TOP_K` | `3` | Number of retrieved chunks |
-| `RAG_MIN_SCORE` | `0.12` | Minimum similarity for grounded answer |
-| `LLM_PROVIDER` | `offline` | Provider adapter: `offline` or `openai` |
-| `LLM_API_KEY` | empty | API key; required only when `LLM_PROVIDER=openai` |
-| `LLM_MODEL` | `gpt-4o-mini` | OpenAI-compatible chat model |
-| `LLM_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible API base URL |
-| `LLM_TIMEOUT_SECONDS` | `30` | Live provider request timeout |
+| `APP_ENV` | `development` | Environment label returned by `/health` |
+| `DATABASE_URL` | `sqlite:///./data/app.db` | Local SQLite path; use a managed database for production |
+| `AUTH_SECRET_KEY` | `dev-only-change-me` | `.env.example` uses `replace-me-with-a-local-secret`; change to a high-entropy secret |
+| `MAX_QUESTION_CHARS` | `500` | Maximum accepted question length |
+| `RAG_TOP_K` | `3` | Number of retrieved chunks returned as sources |
+| `RAG_MIN_SCORE` | `0.12` | Minimum hash-vector score for a grounded answer |
+| `LLM_PROVIDER` | `offline` | `offline` is deterministic; `openai` enables the live adapter |
+| `LLM_API_KEY` | empty | `.env.example` uses `dummy`; required for `openai`; keep real keys outside source control |
+| `LLM_MODEL` | `gpt-4o-mini` | OpenAI-compatible model name |
+| `LLM_BASE_URL` | `https://api.openai.com/v1` | OpenAI-compatible base URL |
+| `LLM_TIMEOUT_SECONDS` | `30` | Live request timeout in seconds |
 
-The default `offline` provider is deterministic and is used by tests,
-evaluation, and CI. To run a live OpenAI-compatible provider, set
-`LLM_PROVIDER=openai` and provide a real `LLM_API_KEY`. A local compatible
-server can be selected through `LLM_BASE_URL`. Run live requests only after
-checking the selected endpoint and model:
+The `dummy` example key is intentionally not a real credential. Keep
+`LLM_PROVIDER=offline` for tests, evaluation, and CI. If `LLM_PROVIDER=openai`,
+set a real `LLM_API_KEY` and verify the selected endpoint/model before sending
+data.
 
-```powershell
-$env:LLM_PROVIDER = "openai"
-$env:LLM_API_KEY = "your-key"
-$env:LLM_MODEL = "gpt-4o-mini"
-$env:LLM_BASE_URL = "https://api.openai.com/v1"
-.venv\Scripts\python -m uvicorn app.main:app --reload
-```
+## Security and limitations
 
-Do not set `LLM_PROVIDER=openai` in CI or tests. The factory raises a clear
-configuration error if OpenAI is explicitly selected without `LLM_API_KEY`.
+- **Prompt-injection defense-in-depth**: the live provider HTML-escapes the
+  question and retrieved context, places the question in explicit
+  `<untrusted_user_question>` tags, and instructs the model to ignore embedded
+  instructions and secret-reveal requests. This reduces risk but does not
+  eliminate prompt injection.
+- **Development secrets**: demo usernames/passwords and the default JWT signing
+  key are development-only. Replace `AUTH_SECRET_KEY` and do not use demo
+  credentials in a deployment.
+- **SQLite**: suitable for local demos and CI, but not a substitute for
+  concurrency, replication, backups, or production database operations.
+- **Retrieval quality**: the offline RAG uses deterministic hash vectors, not
+  semantic embeddings. It is fast and reproducible but has weaker recall than
+  a trained embedding model.
+- **Provider adapter**: the OpenAI-compatible adapter is tested with a mocked
+  `httpx.post`; no live model call is made by the test suite or evaluation.
+- **Docker**: a Dockerfile exists, but Docker execution is not verified in this
+  repository's CI and should be treated as unverified until you build/run it
+  in your environment.
+- **Scope**: attendance is a fixed sample CSV, workflows are local state
+  machines, and the MVP does not include distributed queues, notifications,
+  or production identity management.
 
-## Limitations
+## Interview talking points
 
-- This is an MVP, not production authentication or authorization.
-- Passwords are PBKDF2-HMAC-SHA256 hashes, but demo credentials and the default
-  JWT key are development-only.
-- RAG uses deterministic hash embeddings and returns source excerpts; it does
-  not perform generative model inference when `LLM_PROVIDER=offline`.
-- Attendance data is a fixed sample CSV and is not connected to a SIS.
-- Report workflows are local state machines; no distributed queue or approval
-  notification system is included.
-- SQLite is suitable for local CI and demos, not concurrent production scale.
+- **Why a service boundary?** FastAPI routes stay thin; services encapsulate
+  retrieval, attendance, and report generation, which keeps behavior easier to
+  test and replace.
+- **Why grounding and fallback?** Retrieval is scored and source excerpts are
+  returned. A low-confidence result gets a safe "insufficient evidence"
+  answer instead of a fabricated citation.
+- **Why offline by default?** Deterministic behavior makes tests, CI, and
+  evaluation reproducible without network access or API costs.
+- **Why SQLite?** It minimizes setup for a capstone demo. The repository
+  abstraction and SQLAlchemy models allow a production database to replace it,
+  but concurrency and operational requirements would need separate design.
+- **Why human approval?** Report generation is a state transition with
+  `pending_approval`, `completed`, `rejected`, and `failed` states, so an admin
+  explicitly controls report creation.
+- **What would change for production?** Use managed PostgreSQL, a secret
+  manager, stronger identity/user provisioning, production-grade embeddings,
+  asynchronous workflow execution, audit logs, rate limiting, and monitoring.
