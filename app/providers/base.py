@@ -1,5 +1,10 @@
 from abc import ABC, abstractmethod
 
+GROUNDING_FALLBACK_ANSWER = (
+    "I do not have enough grounded evidence in the school policy documents "
+    "to answer that question."
+)
+
 
 class LLMProvider(ABC):
     @abstractmethod

@@ -17,4 +17,11 @@ def test_request_id_and_safe_logging(
     with caplog.at_level(logging.INFO, logger="app.request"):
         admin_token = token(client, "admin", "admin123")
         client.get("/admin/stats", headers=auth_header(admin_token))
+        client.get("/health", params={"api_key": "sk-full-api-key-secret"})
+        client.post(
+            "/auth/token",
+            json={"username": "admin", "password": "wrong-password"},
+        )
     assert admin_token not in caplog.text
+    assert "wrong-password" not in caplog.text
+    assert "sk-full-api-key-secret" not in caplog.text

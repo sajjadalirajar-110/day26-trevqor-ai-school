@@ -1,9 +1,6 @@
-from app.providers.base import LLMProvider
+from app.providers.base import GROUNDING_FALLBACK_ANSWER, LLMProvider
 
-FALLBACK_ANSWER = (
-    "I do not have enough grounded evidence in the school policy documents "
-    "to answer that question."
-)
+FALLBACK_ANSWER = GROUNDING_FALLBACK_ANSWER
 
 
 class OfflineProvider(LLMProvider):

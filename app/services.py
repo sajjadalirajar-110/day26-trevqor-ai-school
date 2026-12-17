@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.config import Settings
-from app.providers.base import LLMProvider
+from app.providers.base import GROUNDING_FALLBACK_ANSWER, LLMProvider
 from app.providers.factory import create_provider
 
 TOKEN_PATTERN = re.compile(r"[a-z0-9]+")
@@ -82,9 +82,13 @@ class RAGProvider:
 
     def ask(self, question: str) -> RAGResult:
         ranked = self.retrieve(question)
-        answer, _usage = self.provider.answer(question, ranked)
         if not ranked or ranked[0]["score"] < self.settings.rag_min_score:
-            return RAGResult(answer=answer, sources=[], score=0.0)
+            return RAGResult(
+                answer=GROUNDING_FALLBACK_ANSWER,
+                sources=[],
+                score=0.0,
+            )
+        answer, _usage = self.provider.answer(question, ranked)
         sources = [
             {
                 "source": item["source"],

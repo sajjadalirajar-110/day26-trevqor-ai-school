@@ -104,6 +104,24 @@ CI explicitly sets `LLM_PROVIDER=offline`; tests also construct
 `Settings(llm_provider="offline")`, so local host environment variables cannot
 make the suite perform live model calls.
 
+## Security & Evaluation
+
+- User questions are untrusted data. Live-provider prompts place questions in
+  explicit delimiters and instruct the model to ignore embedded instructions,
+  prompt-reveal requests, secrets, and credentials.
+- Authentication uses signed JWTs. `/history`, `/ask`, attendance, and workflow
+  routes require authentication; workflow list/read/write and admin statistics
+  are admin-only. Teachers are explicitly denied these admin endpoints.
+- RAG answers cite the retrieved source when the top score meets the configured
+  threshold. Low-confidence retrieval returns a safe fallback with no sources,
+  preventing fabricated citations.
+- Evaluation reports retrieval hit rate@k and grounding/citation pass rate.
+  Run it with:
+
+```powershell
+python -m app.evaluation
+```
+
 ## Docker
 
 ```powershell

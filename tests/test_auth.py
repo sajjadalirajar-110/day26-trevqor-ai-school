@@ -1,3 +1,6 @@
+from datetime import UTC, datetime, timedelta
+
+import jwt
 from fastapi.testclient import TestClient
 
 from tests.conftest import auth_header, token
@@ -27,3 +30,22 @@ def test_auth_and_rbac(client: TestClient) -> None:
         "qa_records": 0,
         "workflows": 0,
     }
+
+
+def test_invalid_and_expired_jwt_returns_401(client: TestClient) -> None:
+    expired = jwt.encode(
+        {
+            "sub": "admin",
+            "role": "admin",
+            "exp": datetime.now(UTC) - timedelta(minutes=1),
+        },
+        "test-secret-key-1234567890123450",
+        algorithm="HS256",
+    )
+
+    for token_value in ("not-a-valid-jwt", expired):
+        response = client.get(
+            "/history",
+            headers=auth_header(token_value),
+        )
+        assert response.status_code == 401
